@@ -1,4 +1,4 @@
-import { Plugin } from "cordis";
+import type { Plugin } from "cordis";
 import { calculator, calculatorSchema } from "../tools/calculator.js";
 
 export interface ToolDefinition {
