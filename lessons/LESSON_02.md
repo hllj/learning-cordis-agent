@@ -9,11 +9,11 @@ receive this lesson). The checklist below is deliberately **unchecked** — you
 are going to tick it.
 
 ```text
-[ ] Implement multiple tools      — calculator + weather + flaky in one registry
-[ ] Implement parallel dispatch   — concurrency-safe calls run in parallel
-[ ] Implement tool errors         — a throwing tool becomes a model-visible result
-[ ] Implement retry               — bounded retry for tool calls and model requests
-[ ] Implement a max-iterations guard — the loop always terminates
+[x] Implement multiple tools      — calculator + weather + flaky in one registry
+[x] Implement parallel dispatch   — concurrency-safe calls run in parallel
+[x] Implement tool errors         — a throwing tool becomes a model-visible result
+[x] Implement retry               — bounded retry for tool calls and model requests
+[x] Implement a max-iterations guard — the loop always terminates
 ```
 
 Verify each with `pnpm exec tsc --noEmit` (exit 0) and `pnpm dev`.
@@ -775,13 +775,13 @@ iterations) as separate layers, exactly as the harness does.
 ## Checklist (tick as you go)
 
 ```text
-[ ] Step 1  add weather + flaky pure capabilities
-[ ] Step 2  register three tools; add isConcurrencySafe
-[ ] Step 3  write dispatch, proven by a timing check
-[ ] Step 4  runToolWithRetry + llmWithRetry
-[ ] Step 5  maxIterations guard, proven by a scripted looping LLM
-[ ] Step 6  wire all six demos in index.ts
-[ ] Step 7  tsc --noEmit exit 0; pnpm dev shows all six demos
+[x] Step 1  add weather + flaky pure capabilities
+[x] Step 2  register three tools; add isConcurrencySafe
+[x] Step 3  write dispatch, proven by a timing check
+[x] Step 4  runToolWithRetry + llmWithRetry
+[x] Step 5  maxIterations guard, proven by a scripted looping LLM
+[x] Step 6  wire all six demos in index.ts
+[x] Step 7  tsc --noEmit exit 0; pnpm dev shows all six demos
 ```
 
 When you've ticked them all, commit it (following the tag convention), and —
