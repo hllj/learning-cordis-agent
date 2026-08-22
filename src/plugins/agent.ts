@@ -1,6 +1,6 @@
 import type OpenAI from "openai";
 import { z } from "zod";
-import type { Context } from "cordis";
+import type { Context } from "@deepseek-ai/cordis";
 import type { LLM } from "./llms.js";
 import { toLLMToolDefinition, type ToolRegistry } from "./tools.js";
 

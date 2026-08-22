@@ -1,6 +1,6 @@
 Absolutely. Let’s build this as a learning project, not jump straight into the full DeepSeek Harness codebase.
 
-One correction first: the web search shows several repositories named “DeepSeek Harness,” so we should be careful not to mix them together. The repository I want you to study for the Cordis/plugin architecture is the DeepSeek Harness implementation whose architecture is based around Cordis; other similarly named repositories implement different harness designs. 
+One correction first: the web search shows several repositories named “DeepSeek Harness,” so we should be careful not to mix them together. The repository I want you to study for the Cordis/plugin architecture is the DeepSeek Harness implementation whose architecture is based around Cordis; other similarly named repositories implement different harness designs.
 
 We’ll build a tiny version of the architecture:
 
@@ -60,7 +60,7 @@ DeepSeek
 
 This is the fundamental agent loop.
 
-A harness is essentially the infrastructure around this loop: model invocation, tool dispatch, state/context, lifecycle, and related concerns. Other current harness implementations describe the same core think → act → observe cycle. 
+A harness is essentially the infrastructure around this loop: model invocation, tool dispatch, state/context, lifecycle, and related concerns. Other current harness implementations describe the same core think → act → observe cycle.
 
 ⸻
 
@@ -441,7 +441,7 @@ export class LLMService {
   constructor() {
     this.client = new OpenAI({
       apiKey: process.env.DEEPSEEK_API_KEY,
-      baseURL: "https://api.deepseek.com",
+      baseURL: "<https://api.deepseek.com>",
     })
   }
   async chat(
@@ -889,7 +889,7 @@ DeepSeek
 
 That’s the core mechanism that every higher-level agent framework eventually abstracts.
 
-Current DeepSeek-specific harness implementations also emphasize exactly these concerns: preserving tool-call state across turns, handling tool calls, and correctly aggregating tool-call streaming data. 
+Current DeepSeek-specific harness implementations also emphasize exactly these concerns: preserving tool-call state across turns, handling tool calls, and correctly aggregating tool-call streaming data.
 
 ⸻
 
@@ -936,12 +936,32 @@ Part 5
 [ ] Shell plugin
 [ ] Git plugin
 
-Part 6
+Part 6 — close the loop on *all five* Cordis concepts (1–3 were Parts 1–2):
+  from the primer, ① plugins are Service-implementing objects, ② the context
+  is the service container, ③ deps are declared via inject, ④ communication
+  is typed events, ⑤ registration is a reversible side-effect.
 
-[ ] Sessions
-[ ] Memory
-[ ] Subagents
-[ ] Events
+[ ] Sessions — keyed per-conversation state as a `ctx.<key>` service (②).
+[ ] Memory — context-window/recall behind the same service seam (②).
+[ ] Subagents — scoped child contexts via `ctx.extend` / `ctx.isolate`:
+      scoped service visibility + scope-filtered events (② and ④ together;
+      this is where the harness's `ctx.tools.restrict/guard` and agent
+      scopes live).
+[ ] Events — complete the typed-event + reversible-registration concepts:
+      [ ] Declare typed events: `declare module "@deepseek-ai/cordis" {
+            interface Events { ... } }` (a slice already exists in
+            `src/plugins/tools.ts`: `tools/change`, `tools/execute`
+            waterfall, `tools/result` — extend from there).
+      [ ] Dispatch with every mode and learn which seam each fits: emit
+            (observe-only), waterfall (wrap via `next()` — retry/timeout/
+            policy), parallel (fan-out), serial (ordered), bail (first
+            deciding value).
+      [ ] Scope-filtered dispatch: listener `filter` + `ctx.extend` /
+            `ctx.isolate` — why harness `tools/*` events reach only the
+            right agent.
+      [ ] Reversible registration: every `ctx.on`/`ctx.effect`/`register`
+            returns a disposer; fiber teardown runs disposers in reverse
+            registration order (⑤).
 
 Part 7
 
@@ -956,4 +976,4 @@ Part 8
 
 This order is important: first understand the machinery, then let LangChain and MLflow abstract it.
 
-One final note: the search results currently contain multiple unrelated projects using the deepseek-harness name, including Python and Node implementations. So when we move to the Cordis-specific implementation in the next step, we should work directly from the relevant source tree/API rather than blindly copying code from a similarly named repository. 
+One final note: the search results currently contain multiple unrelated projects using the deepseek-harness name, including Python and Node implementations. So when we move to the Cordis-specific implementation in the next step, we should work directly from the relevant source tree/API rather than blindly copying code from a similarly named repository.

@@ -4,7 +4,7 @@ import type { Agent } from "./agent.js";
 
 // Typed service contracts: declare-module augmentation so that
 // ctx.llm / ctx.tools / ctx.agents are type-checked everywhere.
-declare module "cordis" {
+declare module "@deepseek-ai/cordis" {
     interface Context {
         llm: LLM;
         tools: ToolRegistry;

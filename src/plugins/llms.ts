@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import type { Context } from "cordis";
+import type { Context } from "@deepseek-ai/cordis";
 import { getLLMConfig, type LLMConfig } from "../config.js";
 
 /** Contract for a chat-completion provider — resolved at runtime via `ctx.llm`. */

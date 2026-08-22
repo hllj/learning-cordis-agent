@@ -20,7 +20,7 @@
   },
   "type": "module",
   "dependencies": {
-    "cordis": "4.0.0-rc.8",
+    "@deepseek-ai/cordis": "^4.0.1",
     "dotenv": "^17.4.2",
     "openai": "^7.5.0",
     "zod": "^4.4.3"

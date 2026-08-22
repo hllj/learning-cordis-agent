@@ -2,7 +2,7 @@ import { LLMPlugin } from "./plugins/llms.js";
 import { ToolPlugin } from "./plugins/tools.js";
 import { AgentPlugin } from "./plugins/agent.js";
 import "./plugins/context.js"; // typed ctx.llm / ctx.tools / ctx.agents
-import { Context } from "cordis";
+import { Context } from "@deepseek-ai/cordis";
 
 async function main() {
     const ctx = new Context();
