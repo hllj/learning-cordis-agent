@@ -2,7 +2,15 @@ import OpenAI from "openai";
 import type { Context } from "cordis";
 import { getLLMConfig, type LLMConfig } from "../config.js";
 
-export class LLMService {
+/** Contract for a chat-completion provider — resolved at runtime via `ctx.llm`. */
+export interface LLM {
+    chat(
+        messages: OpenAI.Chat.ChatCompletionMessageParam[],
+        tools?: OpenAI.Chat.ChatCompletionTool[],
+    ): Promise<OpenAI.Chat.ChatCompletion>;
+}
+
+export class LLMService implements LLM {
     private client: OpenAI;
 
     constructor(private config: LLMConfig = getLLMConfig()) {

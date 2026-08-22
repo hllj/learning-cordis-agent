@@ -36,7 +36,16 @@ export const calculatorTool: ToolDefinition = {
     },
 };
 
-export class ToolRegistry {
+/** Contract for the tool registry — resolved at runtime via `ctx.tools`. */
+export interface ToolRegistry {
+    register(tool: ToolDefinition): void;
+
+    get(name: string): ToolDefinition | undefined;
+
+    getAll(): ToolDefinition[];
+}
+
+export class DefaultToolRegistry implements ToolRegistry {
     private tools = new Map<string, ToolDefinition>();
 
     register(tool: ToolDefinition): void {
@@ -66,9 +75,9 @@ export function toLLMToolDefinition(tool: ToolDefinition) {
 // Object-form plugin: { apply(ctx, config) }
 export const ToolPlugin: Plugin.Object = {
     apply(ctx) {
-        const registry = new ToolRegistry()
-        registry.register(calculatorTool)
-        ctx.provide("tools", registry)
+        const registry = new DefaultToolRegistry();
+        registry.register(calculatorTool);
+        ctx.provide("tools", registry);
         // no disposer needed: provide() self-disposes with the fiber
     },
-}
+};

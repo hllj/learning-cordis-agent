@@ -1,12 +1,17 @@
 import OpenAI from "openai";
 import { z } from "zod";
-import { LLMService } from "./llms.js";
-import { ToolRegistry, toLLMToolDefinition } from "./tools.js";
-import { Context } from "cordis";
+import type { Context } from "cordis";
+import type { LLM } from "./llms.js";
+import { toLLMToolDefinition, type ToolRegistry } from "./tools.js";
 
-export class AgentService {
+/** Contract for an agent — resolved at runtime via `ctx.agents`. */
+export interface Agent {
+    run(userMessage: string): Promise<string>;
+}
+
+export class AgentService implements Agent {
     constructor(
-        private llm: LLMService,
+        private llm: LLM,
         private tools: ToolRegistry,
     ) {}
 
@@ -70,14 +75,15 @@ export class AgentService {
 }
 
 export class AgentPlugin {
-    static inject = ["llm", "tools"]
+    static inject = ["llm", "tools"];
     static Config = z
         .object({ maxIterations: z.number().int().min(1).default(3) })
-        .default({ maxIterations: 3 })
+        .default({ maxIterations: 3 });
     constructor(ctx: Context, config: Partial<{ maxIterations: number }> = {}) {
-        const { maxIterations = 3 } = config
-        const agent = new AgentService(ctx.llm, ctx.tools)  // injected!
-        ctx.provide("agents", agent)
-        // optional: cap the loop with maxIterations in a later refactor
+        const { maxIterations = 3 } = config;
+        const agent = new AgentService(ctx.llm, ctx.tools); // injected!
+        ctx.provide("agents", agent);
+        // TODO(part 3): cap the loop with maxIterations in a later refactor
+        void maxIterations;
     }
 }

@@ -714,19 +714,25 @@ augmentation from Step 3 — the one file that makes `ctx.<key>` typed
 project-wide:
 
 ```ts
-// src/plugins/context.ts
-import type { LLMService } from "./llms.js";
+// src/plugins/context.ts — the INTERFACE version (contracts, not implementations)
+import type { LLM } from "./llms.js";
 import type { ToolRegistry } from "./tools.js";
-import type { AgentService } from "./agent.js";
+import type { Agent } from "./agent.js";
 
 declare module "cordis" {
     interface Context {
-        llm: LLMService;
+        llm: LLM;
         tools: ToolRegistry;
-        agents: AgentService;
+        agents: Agent;
     }
 }
 ```
+
+**Important:** in its current (final) form this file types the keys with the
+**contract interfaces** (`LLM`, `ToolRegistry`, `Agent`), never the concrete
+classes — that's the hexagonal seam (Appendix A.2b). The interfaces live
+beside their implementations (Step 6–8 files) and the classes `implements`
+them.
 
 Notes:
 
@@ -736,6 +742,38 @@ Notes:
   `declare module "cordis" { interface Context { … } }` re-opens the
   ambient interface directly. Adding it produces a `TS6196` unused-import
   warning.
+
+### A.2b — the interface seam: contracts, not implementations
+
+`context.ts` types every `ctx.<key>` with a **contract interface**, not the
+concrete class. That's the hexagonal seam (depend on abstractions):
+
+| Interface (contract) | File | Concrete implementation `implements` it |
+| --- | --- | --- |
+| `LLM` | `src/plugins/llms.ts` | `LLMService implements LLM` |
+| `ToolRegistry` | `src/plugins/tools.ts` | `DefaultToolRegistry implements ToolRegistry` |
+| `Agent` | `src/plugins/agent.ts` | `AgentService implements Agent` |
+
+```ts
+// llms.ts — contract + implementation side by side
+/** Contract for a chat-completion provider — resolved via `ctx.llm`. */
+export interface LLM {
+    chat(
+        messages: OpenAI.Chat.ChatCompletionMessageParam[],
+        tools?: OpenAI.Chat.ChatCompletionTool[],
+    ): Promise<OpenAI.Chat.ChatCompletion>;
+}
+
+export class LLMService implements LLM { /* … */ }
+```
+
+Consumers (`AgentService`, `AgentPlugin`) depend on the **interfaces**, so any
+provider implementing `LLM` / `ToolRegistry` / `Agent` can be swapped in
+(one provider per seam) without touching consumers — the same "change a
+provider, not the loop" property the production harness relies on. The
+implementation class for the registry was renamed
+`ToolRegistry` → `DefaultToolRegistry` so the interface can own the name. `tsc`
+exit 0 and `pnpm dev` verify the refactor.
 
 ### A.3 — `src/index.ts`: final bootstrap (what runs)
 
@@ -764,13 +802,13 @@ The old hand-wired block (`new LLMService()` … `new AgentService(llm, tools)`)
 is gone from `index.ts` — replaced by three `ctx.plugin(...)` calls and one
 service call through the injected `ctx.agents`.
 
-### A.4 — the three plugin forms, as shipped
+### A.4 — the three plugin forms + the interface seam, as shipped
 
-| Form | File | Provides / needs |
-| --- | --- | --- |
-| **function** | `src/plugins/llms.ts` → `LLMPlugin(ctx)` | provides `ctx.llm`; returns a disposer |
-| **object** | `src/plugins/tools.ts` → `ToolPlugin` (`Plugin.Object` with `apply`) | provides `ctx.tools`; registers calculator inside `apply` |
-| **class** | `src/plugins/agent.ts` → `AgentPlugin` (`static inject = ["llm", "tools"]`, `static Config`) | injects `ctx.llm` + `ctx.tools`; provides `ctx.agents` |
+| Form | File | Contract (interface) | Provides / needs |
+| --- | --- | --- | --- |
+| **function** | `src/plugins/llms.ts` → `LLMPlugin(ctx)` | `LLM` (`LLMService implements LLM`) | provides `ctx.llm`; returns a disposer |
+| **object** | `src/plugins/tools.ts` → `ToolPlugin` (`Plugin.Object` with `apply`) | `ToolRegistry` (`DefaultToolRegistry implements ToolRegistry`) | provides `ctx.tools`; registers calculator inside `apply` |
+| **class** | `src/plugins/agent.ts` → `AgentPlugin` (`static inject = ["llm", "tools"]`, `static Config`) | `Agent` (`AgentService implements Agent`) | injects `ctx.llm` + `ctx.tools`; provides `ctx.agents` |
 
 `LLMPlugin`'s body (the function form was truncated mid-edit during coding,
 which produced `TS2391`/`TS7010` until completed):
@@ -803,8 +841,8 @@ Final answer: 100.20 × 4 = **400.8**.
 
 ### A.6 — mental model after the fix
 
-- **Who provides `ctx.llm`?** `LLMPlugin` (function form) → `ctx.provide("llm", llm)`.
-- **Who provides `ctx.tools`?** `ToolPlugin` (object form) → `ctx.provide("tools", registry)`.
-- **Who provides `ctx.agents`?** `AgentPlugin` (class form) → `ctx.provide("agents", agent)`, after `ctx.llm`/`ctx.tools` arrive via `inject`.
-- **Who types them?** `context.ts` (declaration merging).
-- **Why did it fail before?** missing `context.ts` (typing) and NodeNext vs. Bundler (module resolution) — both now fixed and verified.
+- **Who provides `ctx.llm`?** `LLMPlugin` (function form) → `ctx.provide("llm", new LLMService())`.
+- **Who provides `ctx.tools`?** `ToolPlugin` (object form) → `ctx.provide("tools", new DefaultToolRegistry())`.
+- **Who provides `ctx.agents`?** `AgentPlugin` (class form) → `ctx.provide("agents", new AgentService(ctx.llm, ctx.tools))`, after `ctx.llm`/`ctx.tools` arrive via `inject`.
+- **What type does `ctx.llm` / `ctx.tools` / `ctx.agents` have?** the **contract interfaces** `LLM` / `ToolRegistry` / `Agent` — set in `context.ts` (declaration merging).
+- **Why did it fail before?** missing `context.ts` (typing) and NodeNext vs. Bundler (module resolution) — both now fixed and verified. A later pass replaced the concrete-class types with interfaces (the hexagonal seam).
