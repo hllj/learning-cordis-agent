@@ -98,6 +98,58 @@ pure capability and the tool definition is the whole point there.
 **Check:** these are just functions. `tsc` still passes (they're unimported so
 far); if they didn't compile you'd know immediately.
 
+<details>
+<summary>Reference — Step 1 (peek only if you're stuck)</summary>
+
+```ts
+// src/tools/weather.ts
+import { z } from "zod";
+
+export const weatherSchema = z.object({
+    city: z.string(),
+});
+
+export type WeatherInput = z.infer<typeof weatherSchema>;
+
+const TEMPERATURES = { tokyo: 21, paris: 16, london: 13, "new york": 18 };
+
+export async function weather(input: WeatherInput): Promise<string> {
+    const key = input.city.trim().toLowerCase() as keyof typeof TEMPERATURES;
+    const temp = TEMPERATURES[key];
+    if (temp === undefined) {
+        throw new Error(`No weather data for ${input.city}`);
+    }
+    return `${input.city}: ${temp}°C, clear skies`;
+}
+```
+
+```ts
+// src/tools/flaky.ts
+import { z } from "zod";
+
+export const flakySchema = z.object({
+    shouldFail: z.boolean().default(false),
+});
+
+export type FlakyInput = z.infer<typeof flakySchema>;
+
+let calls = 0;
+
+export async function flaky(input: FlakyInput): Promise<string> {
+    calls += 1;
+    if (input.shouldFail) {
+        throw new Error("flaky tool failed: injected failure");
+    }
+    // The first call in the process always fails, so you can observe a retry.
+    if (calls === 1) {
+        throw new Error("flaky tool failed: the first call always fails");
+    }
+    return `flaky ok (call #${calls})`;
+}
+```
+
+</details>
+
 ---
 
 ## Step 2 — Register three tools through the same contract
@@ -123,6 +175,68 @@ Decide sensible values:
 
 **Check:** `pnpm dev` still runs and the header now prints **three** tools in
 `tool Definition:` before the calculator answer.
+
+<details>
+<summary>Reference (Step 2 — peek only if you're stuck)</summary>
+
+```ts
+// src/plugins/tools.ts (additions)
+import { weather, weatherSchema } from "../tools/weather.js";
+import { flaky, flakySchema } from "../tools/flaky.js";
+
+export interface ToolDefinition {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+    execute: (args: unknown) => Promise<string>;
+    // NEW (Part 3): pure classifier. Missing/false = EXCLUSIVE (runs alone
+    // and forms an ordering barrier). Only `true` may run in parallel.
+    isConcurrencySafe?: boolean;
+}
+
+export const weatherTool: ToolDefinition = {
+    name: "weather",
+    description: "Get the current temperature in Celsius for a city.",
+    parameters: {
+        type: "object",
+        properties: {
+            city: { type: "string", description: "City name" },
+        },
+        required: ["city"],
+    },
+    isConcurrencySafe: true, // reads no shared state → may overlap
+    async execute(args: unknown) {
+        return weather(weatherSchema.parse(args));
+    },
+};
+
+export const flakyTool: ToolDefinition = {
+    name: "flaky",
+    description:
+        "Deliberately flaky demo tool: fails periodically to exercise retry logic. Returns an ok message on success.",
+    parameters: {
+        type: "object",
+        properties: {
+            shouldFail: {
+                type: "boolean",
+                description: "Force a failure (default false)",
+            },
+        },
+        required: [],
+    },
+    isConcurrencySafe: false, // mutates module counter → must run alone
+    async execute(args: unknown) {
+        return flaky(flakySchema.parse(args));
+    },
+};
+
+// inside ToolPlugin.apply:
+registry.register(calculatorTool);
+registry.register(weatherTool);
+registry.register(flakyTool);
+```
+
+</details>
 
 ---
 
@@ -152,6 +266,78 @@ you see the whole batch finish in **about 450ms** (not 750ms), the parallel
 pool works and the exclusive `calculator` split the run into two groups. Print
 a line `→ Running N calls in parallel` before each group so you *see* it.
 
+<details>
+<summary>Reference (Step 3 — peek only if you're stuck)</summary>
+
+```ts
+// src/plugins/agent.ts — the exported scheduler seam
+
+type ToolArgs = Record<string, unknown>;
+
+export type ToolResult = { toolCallId: string; content: string };
+
+type ToolCall = OpenAI.Chat.ChatCompletionMessageToolCall;
+
+const toolNameOf = (call: ToolCall): string => {
+    if (call.type !== "function") {
+        throw new Error(`Unsupported tool call type: ${call.type}`);
+    }
+    return call.function.name;
+};
+
+export async function dispatchToolCalls(
+    calls: ToolCall[],
+    registry: ToolRegistry,
+    options: Pick<AgentOptions, "toolRetries" | "maxParallelToolCalls">,
+    emit: (result: ToolResult) => void,
+): Promise<void> {
+    const executeOne = async (call: ToolCall): Promise<ToolResult> => {
+        const name = toolNameOf(call);
+        if (call.type !== "function") {
+            return { toolCallId: call.id, content: `[error] unsupported tool call type: ${call.type}` };
+        }
+        let args: ToolArgs;
+        try {
+            args = JSON.parse(call.function.arguments) as ToolArgs;
+        } catch (e) {
+            return { toolCallId: call.id, content: `[error] ${name}: invalid args` };
+        }
+        const tool = registry.get(name);
+        if (!tool) {
+            return { toolCallId: call.id, content: `[error] unknown tool: ${name}` };
+        }
+        return runToolWithRetry(tool, args, call.id, options.toolRetries);
+    };
+
+    let i = 0;
+    while (i < calls.length) {
+        const def = registry.get(toolNameOf(calls[i]));
+        if (def?.isConcurrencySafe !== true) {
+            // Exclusive: run alone (ordering barrier), emit immediately.
+            emit(await executeOne(calls[i]));
+            i += 1;
+            continue;
+        }
+        // Maximal run of consecutive parallel-safe calls, capped.
+        const group: ToolCall[] = [];
+        while (
+            i < calls.length &&
+            group.length < options.maxParallelToolCalls &&
+            registry.get(toolNameOf(calls[i]))?.isConcurrencySafe === true
+        ) {
+            group.push(calls[i]);
+            i += 1;
+        }
+        console.log(group.length > 1 ? `→ Running ${group.length} calls in parallel` : `→ Running 1 call`);
+        for (const outcome of await Promise.all(group.map(executeOne))) {
+            emit(outcome);
+        }
+    }
+}
+```
+
+</details>
+
 ---
 
 ## Step 4 — Retry at the edge: wrap one call
@@ -170,6 +356,66 @@ not the tool bodies:
 **Check:** `flaky()` fails once on first call. With `toolRetries: 1`, the log
 must show `→ Tool failed (attempt 1/2), retrying…` then
 `→ Retry succeeded` and `flaky ok (call #2)`. If you see that, retry works.
+
+<details>
+<summary>Reference (Step 4 — peek only if you're stuck)</summary>
+
+```ts
+// src/plugins/agent.ts — retry wrappers + policy
+
+async function runToolWithRetry(
+    tool: ToolDefinition,
+    args: ToolArgs,
+    toolCallId: string,
+    retries: number,
+): Promise<ToolResult> {
+    console.log(`→ Tool: ${tool.name}`);
+    console.log("→ Arguments:", args);
+    let attempt = 0;
+    for (;;) {
+        try {
+            const result = await tool.execute(args);
+            if (attempt > 0) {
+                console.log(
+                    `→ Retry succeeded (after ${attempt} failed attempt${attempt > 1 ? "s" : ""})`,
+                );
+            }
+            console.log("→ Result:", result);
+            return { toolCallId, content: result };
+        } catch (e) {
+            if (attempt >= retries) {
+                const content = `[error] ${tool.name}: ${
+                    e instanceof Error ? e.message : String(e)
+                }`;
+                console.log("→ Result (error):", content);
+                return { toolCallId, content };
+            }
+            attempt += 1;
+            console.log(
+                `→ Tool failed (attempt ${attempt}/${retries + 1}), retrying…`,
+            );
+        }
+    }
+}
+
+// inside AgentService.run: provider-request retry wrapper
+const llmWithRetry = async () => {
+    let attempt = 0;
+    for (;;) {
+        try {
+            return await this.llm.chat(messages, toolDefinitions);
+        } catch (e) {
+            if (attempt >= this.options.llmRetries) throw e;
+            attempt += 1;
+            console.log(
+                `→ Model request failed (attempt ${attempt}/${this.options.llmRetries + 1}), retrying…`,
+            );
+        }
+    }
+};
+```
+
+</details>
 
 ---
 
@@ -193,6 +439,83 @@ closing policy:
   `AgentService` against it with `maxIterations: 3`. It must print
   `Reached max iterations (3)` and stop — proving the loop *cannot* run
   forever no matter what the model does.
+
+<details>
+<summary>Reference (Step 5 — peek only if you're stuck)</summary>
+
+```ts
+// src/plugins/agent.ts — policy threaded through AgentService + the guard
+
+export interface AgentOptions {
+    maxIterations: number;        // hard cap on model calls per run
+    toolRetries: number;          // extra tool attempts beyond the first (0 none)
+    llmRetries: number;           // extra model-request attempts beyond the first
+    maxParallelToolCalls: number; // max in-flight parallel-safe calls per barrier
+}
+
+const DEFAULT_OPTIONS: AgentOptions = {
+    maxIterations: 5,
+    toolRetries: 1,
+    llmRetries: 1,
+    maxParallelToolCalls: 4,
+};
+
+export class AgentService implements Agent {
+    private readonly options: AgentOptions;
+    constructor(
+        private llm: LLM,
+        private tools: ToolRegistry,
+        options: Partial<AgentOptions> = {},
+    ) {
+        this.options = { ...DEFAULT_OPTIONS, ...options };
+    }
+
+    async run(userMessage: string): Promise<string> {
+        // … messages + toolDefinitions setup …
+        let iterations = 0;
+        while (true) {
+            if (iterations >= this.options.maxIterations) {
+                const msg = `Reached max iterations (${this.options.maxIterations})`;
+                console.log(`\n→ ${msg}`);
+                return msg;
+            }
+            iterations += 1;
+            const response = await llmWithRetry();
+            const message = response.choices[0].message;
+            messages.push(message);
+            if (!message.tool_calls?.length) return message.content ?? "";
+            await dispatchToolCalls(
+                message.tool_calls,
+                this.tools,
+                this.options,
+                // push each ToolResult back as a role:"tool" message
+            );
+        }
+    }
+}
+
+export class AgentPlugin {
+    static inject = ["llm", "tools"];
+    static Config = z
+        .object({
+            maxIterations: z.number().int().min(1).default(5),
+            toolRetries: z.number().int().min(0).default(1),
+            llmRetries: z.number().int().min(0).default(1),
+            maxParallelToolCalls: z.number().int().min(1).default(4),
+        })
+        .default({
+            maxIterations: 5,
+            toolRetries: 1,
+            llmRetries: 1,
+            maxParallelToolCalls: 4,
+        });
+    constructor(ctx: Context, config: Partial<AgentOptions> = {}) {
+        ctx.provide("agents", new AgentService(ctx.llm, ctx.tools, config));
+    }
+}
+```
+
+</details>
 
 ---
 
@@ -218,6 +541,147 @@ change in model mood never fakes the proof. Suggested:
 5. `Max-iterations guard` — the scripted looping LLM from Step 5.
 6. `Parallel scheduler` — the deterministic `dispatchToolCalls` batch from
    Step 3 with the wall-clock and `Running N in parallel` lines.
+
+<details>
+<summary>Reference — Step 6 full `src/index.ts` (peek only if you're stuck)</summary>
+
+```ts
+// src/index.ts (full)
+import OpenAI from "openai";
+import { LLMPlugin } from "./plugins/llms.js";
+import { ToolPlugin } from "./plugins/tools.js";
+import {
+    AgentPlugin,
+    AgentService,
+    dispatchToolCalls,
+    type ToolResult,
+} from "./plugins/agent.js";
+import { DefaultToolRegistry, calculatorTool } from "./plugins/tools.js";
+import { type LLM } from "./plugins/llms.js";
+import "./plugins/context.js"; // typed ctx.llm / ctx.tools / ctx.agents
+import { Context } from "cordis";
+
+async function main() {
+    const ctx = new Context();
+    await ctx.plugin(LLMPlugin);
+    await ctx.plugin(ToolPlugin);
+    await ctx.plugin(AgentPlugin, { maxIterations: 5, toolRetries: 1 });
+
+    console.log("\n──── Demo 1 — calculator (Part 2 regression) ────────");
+    let r = await ctx.agents.run("What is 100,20 multiplied by 4?");
+    console.log("\nFinal answer:\n" + r);
+
+    console.log("\n──── Demo 2 — multiple tools ────────────────────────");
+    r = await ctx.agents.run(
+        "Use TWO different tools in this turn: calculate 12*8 AND get the weather in Tokyo.",
+    );
+    console.log("\nFinal answer:\n" + r);
+
+    console.log("\n──── Demo 3 — tool error recovery ───────────────────");
+    r = await ctx.agents.run(
+        "Get the weather for the city 'Atlantis'. If that returns an error, get the weather for Paris instead.",
+    );
+    console.log("\nFinal answer:\n" + r);
+
+    console.log("\n──── Demo 4 — tool retry ─────────────────────────────");
+    r = await ctx.agents.run(
+        "MUST call the flaky tool once (shouldFail=false), then report exactly what result you get back.",
+    );
+    console.log("\nFinal answer:\n" + r);
+
+    console.log("\n──── Demo 5 — max iterations guard (deterministic) —");
+    await demoMaxIterationsGuard();
+
+    console.log("\n──── Demo 6 — parallel scheduler (deterministic) ———");
+    await demoParallelScheduler();
+}
+
+/** Scripted LLM that loops forever — the guard must stop it. */
+async function demoMaxIterationsGuard() {
+    const registry = new DefaultToolRegistry();
+    registry.register(calculatorTool);
+
+    const loopForever: LLM = {
+        async chat() {
+            const toolCall = {
+                id: `call_${Date.now()}`,
+                type: "function",
+                function: {
+                    name: "calculator",
+                    arguments: JSON.stringify({ a: 2, b: 2, operation: "multiply" }),
+                },
+            };
+            return {
+                id: "fake", object: "chat.completion", created: 0, model: "fake",
+                choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [toolCall] }, finish_reason: "tool_calls" }],
+            } as OpenAI.Chat.ChatCompletion;
+        },
+    };
+
+    const agent = new AgentService(loopForever, registry, { maxIterations: 3, toolRetries: 0 });
+    const result = await agent.run("loop forever");
+    console.log(`\nFinal answer:\n${result}`);
+}
+
+/** Slow (150ms) capability so wall-clock reveals parallelism. */
+async function slowWeather(city: string): Promise<string> {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return `${city}: 20°C`;
+}
+
+async function demoParallelScheduler() {
+    const registry = {
+        get(name: string):
+            | { name: string; isConcurrencySafe?: boolean; execute: (args: unknown) => Promise<string> }
+            | undefined {
+            if (name === "weather") {
+                return {
+                    name: "weather",
+                    isConcurrencySafe: true,
+                    execute: async (args: unknown): Promise<string> =>
+                        slowWeather((args as { city?: string }).city ?? "?"),
+                };
+            }
+            if (name === "calculator") {
+                return {
+                    name: "calculator",      // no isConcurrencySafe → EXCLUSIVE
+                    execute: async (args: unknown): Promise<string> => {
+                        await new Promise((resolve) => setTimeout(resolve, 150));
+                        const a = (args as { a?: number }).a ?? 0;
+                        const b = (args as { b?: number }).b ?? 0;
+                        return String(a * b);
+                    },
+                };
+            }
+            return undefined;
+        },
+    };
+
+    const call = (id: string, name: string, args: unknown): any => ({
+        id,
+        type: "function",
+        function: { name, arguments: JSON.stringify(args) },
+    });
+    const batch = [
+        call("t1", "weather", { city: "Tokyo" }),
+        call("t2", "weather", { city: "Paris" }),
+        call("c1", "calculator", { a: 3, b: 4 }),   // exclusive → splits the run
+        call("t3", "weather", { city: "London" }),
+        call("t4", "weather", { city: "Rome" }),
+    ];
+
+    const results: ToolResult[] = [];
+    const start = Date.now();
+    await dispatchToolCalls(batch, registry as never, { toolRetries: 0, maxParallelToolCalls: 4 }, (o) =>
+        results.push(o),
+    );
+    console.log(`→ elapsed ${Date.now() - start}ms for ${results.length} calls`);
+    for (const out of results) console.log(`  ${out.toolCallId} → ${out.content}`);
+}
+main().catch(console.error);
+```
+
+</details>
 
 ---
 
