@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import type { Context } from "cordis";
 import { getLLMConfig, type LLMConfig } from "../config.js";
 
 export class LLMService {
@@ -22,4 +23,14 @@ export class LLMService {
             tool_choice: "auto",
         });
     }
+}
+
+// Function-form plugin: (ctx, config?) => disposer?
+export function LLMPlugin(ctx: Context) {
+    const llm = new LLMService();
+    ctx.provide("llm", llm);
+    // nothing to release for this service today, but keep the hook:
+    return () => {
+        // (close an HTTP client / cancel timers here if added later)
+    };
 }

@@ -1,3 +1,4 @@
+import { Plugin } from "cordis";
 import { calculator, calculatorSchema } from "../tools/calculator.js";
 
 export interface ToolDefinition {
@@ -60,4 +61,14 @@ export function toLLMToolDefinition(tool: ToolDefinition) {
             parameters: tool.parameters,
         },
     };
+}
+
+// Object-form plugin: { apply(ctx, config) }
+export const ToolPlugin: Plugin.Object = {
+    apply(ctx) {
+        const registry = new ToolRegistry()
+        registry.register(calculatorTool)
+        ctx.provide("tools", registry)
+        // no disposer needed: provide() self-disposes with the fiber
+    },
 }

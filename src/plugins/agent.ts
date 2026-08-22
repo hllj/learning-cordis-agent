@@ -1,6 +1,8 @@
 import OpenAI from "openai";
+import { z } from "zod";
 import { LLMService } from "./llms.js";
 import { ToolRegistry, toLLMToolDefinition } from "./tools.js";
+import { Context } from "cordis";
 
 export class AgentService {
     constructor(
@@ -64,5 +66,18 @@ export class AgentService {
                 });
             }
         }
+    }
+}
+
+export class AgentPlugin {
+    static inject = ["llm", "tools"]
+    static Config = z
+        .object({ maxIterations: z.number().int().min(1).default(3) })
+        .default({ maxIterations: 3 })
+    constructor(ctx: Context, config: Partial<{ maxIterations: number }> = {}) {
+        const { maxIterations = 3 } = config
+        const agent = new AgentService(ctx.llm, ctx.tools)  // injected!
+        ctx.provide("agents", agent)
+        // optional: cap the loop with maxIterations in a later refactor
     }
 }
