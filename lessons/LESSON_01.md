@@ -846,3 +846,12 @@ Final answer: 100.20 × 4 = **400.8**.
 - **Who provides `ctx.agents`?** `AgentPlugin` (class form) → `ctx.provide("agents", new AgentService(ctx.llm, ctx.tools))`, after `ctx.llm`/`ctx.tools` arrive via `inject`.
 - **What type does `ctx.llm` / `ctx.tools` / `ctx.agents` have?** the **contract interfaces** `LLM` / `ToolRegistry` / `Agent` — set in `context.ts` (declaration merging).
 - **Why did it fail before?** missing `context.ts` (typing) and NodeNext vs. Bundler (module resolution) — both now fixed and verified. A later pass replaced the concrete-class types with interfaces (the hexagonal seam).
+
+Part 2 — Done
+
+[x] Convert LLMService → Cordis Plugin
+[x] Convert ToolRegistry → Cordis Plugin
+[x] Convert AgentService → Cordis Plugin
+[x] Understand Context
+[x] Understand service injection
+[x] Understand plugin lifecycle
